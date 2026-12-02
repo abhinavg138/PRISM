@@ -40,10 +40,7 @@ The production prototype is deployed on Vercel Serverless Functions:
 
 ## 🎥 Demo Video
 
-<!-- YOUTUBE DEMO VIDEO — TO BE ADDED -->
-🎬 **Demo video coming soon.**
-
-> *To add the final video: replace `YOUR_VIDEO_ID` with the YouTube video ID after publication.*
+🎬 **Walkthrough video not yet published** — explore the live deployment at [https://prism-kappa-wine.vercel.app/](https://prism-kappa-wine.vercel.app/).
 
 ---
 
@@ -378,7 +375,7 @@ flowchart TD
 
 ```
 PRISM/
-├── .github/                  # GitHub workflows and issue templates
+├── .github/                  # GitHub Actions CI workflow
 ├── backend/                  # FastAPI backend application package
 │   ├── models/               # Pydantic data schemas (project, risk, simulation, copilot)
 │   ├── repositories/         # PAIMANA dataset loader and indexing repository
@@ -499,8 +496,8 @@ docker compose down
 ### Vercel Serverless Architecture
 PRISM is configured for zero-config FastAPI deployment on Vercel's Fluid Python runtime:
 
-* **Entrypoint:** [app.py](file:///c:/PRISM/app.py) exports `app` from `backend.main:app`.
-* **Bundling Configuration:** [vercel.json](file:///c:/PRISM/vercel.json) bundles `data/**` and `frontend/**` into the function package:
+* **Entrypoint:** [app.py](app.py) exports `app` from `backend.main:app`.
+* **Bundling Configuration:** [vercel.json](vercel.json) bundles `data/**` and `frontend/**` into the function package:
   ```json
   {
     "$schema": "https://openapi.vercel.sh/vercel.json",
@@ -512,7 +509,7 @@ PRISM is configured for zero-config FastAPI deployment on Vercel's Fluid Python 
     }
   }
   ```
-* **Read-Only Serverless Filesystem Handling:** In [backend/config.py](file:///c:/PRISM/backend/config.py), PRISM dynamically detects the Vercel execution environment (`IS_VERCEL = bool(os.getenv("VERCEL"))`) and routes the SQLite admin override store to `/tmp/prism_admin.db`.
+* **Read-Only Serverless Filesystem Handling:** In [backend/config.py](backend/config.py), PRISM dynamically detects the Vercel execution environment (`IS_VERCEL = bool(os.getenv("VERCEL"))`) and routes the SQLite admin override store to `/tmp/prism_admin.db`.
 
 > [!NOTE]
 > **Serverless Persistence Characteristic:** In a serverless environment like Vercel, storage written to `/tmp` is ephemeral and scoped to the execution container lifecycle. Manual admin overrides made in the live prototype persist across warm requests within an instance, but do not replace an external managed relational database for persistent multi-region production deployments.
