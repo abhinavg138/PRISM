@@ -189,8 +189,8 @@
                   <input type="number" step="0.01" min="0" max="100" id="physical_progress" class="admin-input" placeholder="0 - 100" required>
                 </div>
                 <div class="admin-form-group">
-                  <label class="admin-label">Financial Progress (%)</label>
-                  <input type="number" step="0.01" min="0" max="100" id="financial_progress" class="admin-input" placeholder="0 - 100">
+                  <label class="admin-label">Financial Progress (% of Revised Cost)</label>
+                  <input type="number" step="0.01" min="0" id="financial_progress" class="admin-input" placeholder="Auto-computed (Expenditure / Revised Cost)">
                 </div>
                 <div class="admin-form-group">
                   <label class="admin-label">Monitoring Status</label>
@@ -325,7 +325,7 @@
         document.getElementById('doc').value = p.doc || '';
 
         document.getElementById('physical_progress').value = p.physicalProgress != null ? p.physicalProgress : '';
-        document.getElementById('financial_progress').value = p.financialProgress != null ? p.financialProgress : '';
+        document.getElementById('financial_progress').value = p.financialProgressPercent != null ? p.financialProgressPercent : (p.expenditurePctOfRevisedCost != null ? p.expenditurePctOfRevisedCost : (p.financialProgress != null ? p.financialProgress : ''));
         document.getElementById('status').value = p.status || 'Ongoing';
         document.getElementById('remarks').value = p.remarks || '';
       } catch (err) {
@@ -359,8 +359,8 @@
         AdminAPI.showToast('Physical progress must be between 0 and 100%', 'error');
         return;
       }
-      if (payload.financial_progress < 0 || payload.financial_progress > 100) {
-        AdminAPI.showToast('Financial progress must be between 0 and 100%', 'error');
+      if (payload.financial_progress < 0) {
+        AdminAPI.showToast('Financial progress cannot be negative', 'error');
         return;
       }
       if (payload.original_cost < 0 || payload.revised_cost < 0) {
@@ -435,7 +435,7 @@
         revised_date: originalProject.revisedDate,
         doc: originalProject.doc || '',
         physical_progress: originalProject.physicalProgress,
-        financial_progress: originalProject.financialProgress || 0,
+        financial_progress: originalProject.financialProgressPercent ?? originalProject.expenditurePctOfRevisedCost ?? originalProject.financialProgress ?? 0,
         status: originalProject.status,
         remarks: originalProject.remarks || ''
       };

@@ -31,7 +31,7 @@ class ProgressHistoryPoint(BaseModel):
     reportMonth: Optional[str] = None
     plannedPercent: Optional[float] = None
     actualPercent: float
-    financialExpenditureCr: float
+    financialExpenditureCr: Optional[float] = None
     expenditurePctOfRevisedCost: Optional[float] = None
 
 class AuditEvent(BaseModel):
@@ -55,9 +55,9 @@ class PaimanaObservation(BaseModel):
     revised_start_mm_yyyy: Optional[str] = None
     original_target_completion_mm_yyyy: Optional[str] = None
     revised_target_completion_mm_yyyy: Optional[str] = None
-    original_cost_cr: float = 0.0
-    revised_cost_cr: float = 0.0
-    cumulative_expenditure_cr: float = 0.0
+    original_cost_cr: Optional[float] = 0.0
+    revised_cost_cr: Optional[float] = 0.0
+    cumulative_expenditure_cr: Optional[float] = 0.0
     physical_progress_pct: float = 0.0
     source: Optional[str] = None
     source_file: Optional[str] = None
@@ -100,7 +100,7 @@ class Project(BaseModel):
     location: LocationGeo
     originalCostCr: float
     revisedCostCr: float
-    cumulativeExpenditureCr: float
+    cumulativeExpenditureCr: Optional[float] = None
     costOverrunPercent: float
     expenditurePctOfRevisedCost: Optional[float] = None
     originalStartDate: str = ""
@@ -109,6 +109,8 @@ class Project(BaseModel):
     timeOverrunMonths: int = 0
     physicalProgressPercent: float = 0.0
     financialProgressPercent: Optional[float] = None
+    expenditureExceedsRevisedCost: bool = False
+    financialProgressAnomaly: Optional[str] = None
     riskScore: Optional[int] = None
     riskTier: RiskTier = 'UNRATED'
     predictedDelayMonths: Optional[float] = None

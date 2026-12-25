@@ -66,6 +66,71 @@ def parse_mm_yyyy(date_str: Optional[str]) -> Optional[Tuple[int, int]]:
     except (ValueError, TypeError):
         return None
 
+def calculate_financial_progress(
+    cumulative_expenditure_cr: Optional[float],
+    revised_cost_cr: Optional[float],
+    precision: int = 2
+) -> Optional[float]:
+    """
+    Authoritative Financial Progress calculation:
+        Financial Progress (%) = (Cumulative Expenditure / Revised Cost) * 100
+
+    Returns None when expenditure or revised cost is missing, non-finite, negative,
+    or when the revised cost denominator is zero or invalid.
+    Never caps values above 100% so cost/reporting anomalies remain transparent.
+    """
+    if cumulative_expenditure_cr is None or revised_cost_cr is None:
+        return None
+    try:
+        exp = float(cumulative_expenditure_cr)
+        rev = float(revised_cost_cr)
+    except (ValueError, TypeError):
+        return None
+    if not (math.isfinite(exp) and math.isfinite(rev)):
+        return None
+    if rev <= 0.0 or exp < 0.0:
+        return None
+    return round((exp / rev) * 100.0, precision)
+
+
+def build_financial_anomaly(
+    obs_list: List[PaimanaObservation],
+    cumulative_expenditure_cr: Optional[float],
+    revised_cost_cr: Optional[float],
+    financial_progress_pct: Optional[float]
+) -> Tuple[bool, Optional[str]]:
+    """
+    Flags cases where cumulative expenditure exceeds revised sanctioned cost.
+    Preserves original source figures and notes large single-cycle jumps where observed.
+    """
+    if (
+        financial_progress_pct is None
+        or cumulative_expenditure_cr is None
+        or revised_cost_cr is None
+        or revised_cost_cr <= 0.0
+        or cumulative_expenditure_cr <= revised_cost_cr
+    ):
+        return False, None
+
+    msg = (
+        f"Cumulative expenditure (₹{cumulative_expenditure_cr:,.2f} Cr) exceeds revised sanctioned cost "
+        f"(₹{revised_cost_cr:,.2f} Cr) — {financial_progress_pct:.2f}% of revised cost. "
+        f"Official source figures are preserved; verify revised cost sanction or Flash Report expenditure entry."
+    )
+    if len(obs_list) >= 2:
+        prev = obs_list[-2]
+        prev_exp = prev.cumulative_expenditure_cr
+        prev_rev = prev.revised_cost_cr or 0.0
+        if prev_exp is not None and prev_exp > 0 and cumulative_expenditure_cr >= prev_exp * 1.5 and abs(revised_cost_cr - prev_rev) < 0.01:
+            jump_cr = cumulative_expenditure_cr - prev_exp
+            prev_label = MONTH_DISPLAY_MAP.get(prev.report_month, prev.report_month)
+            msg += (
+                f" Expenditure increased by ₹{jump_cr:,.2f} Cr since {prev_label} "
+                f"(₹{prev_exp:,.2f} Cr) without a revision to sanctioned cost."
+            )
+    return True, msg
+
+
 def calc_month_difference(orig_str: Optional[str], rev_str: Optional[str]) -> int:
     orig = parse_mm_yyyy(orig_str)
     rev = parse_mm_yyyy(rev_str)
@@ -211,21 +276,36 @@ class PaimanaRepository:
             if pd.isna(val) or val is None:
                 return default
             try:
-                return float(val)
+                f = float(val)
+                return f if math.isfinite(f) else default
             except (ValueError, TypeError):
                 return default
 
+        def optional_float(val: Any) -> Optional[float]:
+            if pd.isna(val) or val is None:
+                return None
+            if isinstance(val, str) and not val.strip():
+                return None
+            try:
+                f = float(val)
+                return f if math.isfinite(f) else None
+            except (ValueError, TypeError):
+                return None
+
         for r in loaded_rows:
             orig_cost = float_val(r.get('original_cost_cr'))
-            rev_cost = float_val(r.get('revised_cost_cr'), orig_cost)
-            cum_exp = float_val(r.get('cumulative_expenditure_cr'))
+            rev_cost_raw = optional_float(r.get('revised_cost_cr'))
+            rev_cost = rev_cost_raw if rev_cost_raw is not None else orig_cost
+            cum_exp = optional_float(r.get('cumulative_expenditure_cr'))
             phys_prog = float_val(r.get('physical_progress_pct'))
 
-            exp_pct_raw = r.get('expenditure_pct_of_revised_cost')
-            if pd.notna(exp_pct_raw) and exp_pct_raw is not None:
-                exp_pct = float(exp_pct_raw)
+            exp_pct_raw = optional_float(r.get('expenditure_pct_of_revised_cost'))
+            if cum_exp is None or rev_cost <= 0.0 or cum_exp < 0.0:
+                exp_pct = None
+            elif exp_pct_raw is not None:
+                exp_pct = exp_pct_raw
             else:
-                exp_pct = round(((cum_exp / rev_cost) * 100.0), 2) if rev_cost > 0 else 0.0
+                exp_pct = calculate_financial_progress(cum_exp, rev_cost, precision=2)
 
             rep_month = str(clean_val(r.get('report_month')) or '').strip()
             state_str = str(clean_val(r.get('state')) or '').strip()
@@ -263,8 +343,8 @@ class PaimanaRepository:
                 revised_cost_change_mom_cr=float_val(r.get('revised_cost_change_mom_cr')),
                 progress_change=float_val(r.get('progress_change')),
                 expenditure_change=float_val(r.get('expenditure_change')),
-                expenditure_pct=float_val(r.get('expenditure_pct'), exp_pct),
-                progress_expenditure_gap=float_val(r.get('progress_expenditure_gap'), (phys_prog - exp_pct))
+                expenditure_pct=optional_float(r.get('expenditure_pct')) if optional_float(r.get('expenditure_pct')) is not None else exp_pct,
+                progress_expenditure_gap=float_val(r.get('progress_expenditure_gap'), (phys_prog - exp_pct) if exp_pct is not None else 0.0)
             )
 
             if obs.report_month:
@@ -316,7 +396,7 @@ class PaimanaRepository:
                 AuditEvent(
                     id=f"aud-{pid}-{o.report_month}",
                     date=o.report_month,
-                    event=f"PAIMANA Central Flash Report ({MONTH_DISPLAY_MAP.get(o.report_month, o.report_month)}): Physical progress recorded at {o.physical_progress_pct}%, cumulative spend ₹{o.cumulative_expenditure_cr} Cr.",
+                    event=f"PAIMANA Central Flash Report ({MONTH_DISPLAY_MAP.get(o.report_month, o.report_month)}): Physical progress recorded at {o.physical_progress_pct}%, cumulative spend {f'₹{o.cumulative_expenditure_cr} Cr' if o.cumulative_expenditure_cr is not None else 'not reported'}.",
                     reportedBy=o.source or 'PAIMANA Central Flash Report',
                     type='milestone'
                 )
@@ -333,6 +413,13 @@ class PaimanaRepository:
                 if latest.original_cost_cr > 0 else 0.0
             )
 
+            fin_prog = latest.expenditure_pct_of_revised_cost
+            if fin_prog is None:
+                fin_prog = calculate_financial_progress(latest.cumulative_expenditure_cr, latest.revised_cost_cr, precision=2)
+            exceeds_revised, fin_anomaly = build_financial_anomaly(
+                obs_list, latest.cumulative_expenditure_cr, latest.revised_cost_cr, fin_prog
+            )
+
             proj = Project(
                 id=pid,
                 name=latest.project_name,
@@ -347,13 +434,15 @@ class PaimanaRepository:
                 revisedCostCr=latest.revised_cost_cr,
                 cumulativeExpenditureCr=latest.cumulative_expenditure_cr,
                 costOverrunPercent=cost_overrun_percent,
-                expenditurePctOfRevisedCost=latest.expenditure_pct_of_revised_cost,
+                expenditurePctOfRevisedCost=fin_prog,
                 originalStartDate=latest.approval_start_mm_yyyy or "",
                 originalCompletionDate=latest.original_target_completion_mm_yyyy or "",
                 revisedCompletionDate=latest.revised_target_completion_mm_yyyy or latest.original_target_completion_mm_yyyy or "",
                 timeOverrunMonths=time_overrun_months,
                 physicalProgressPercent=latest.physical_progress_pct,
-                financialProgressPercent=None,
+                financialProgressPercent=fin_prog,
+                expenditureExceedsRevisedCost=exceeds_revised,
+                financialProgressAnomaly=fin_anomaly,
                 riskScore=None,
                 riskTier='UNRATED',
                 predictedDelayMonths=None,
@@ -666,10 +755,11 @@ class PaimanaRepository:
                 continue
 
             orig_cost = float(pdata.get("originalCostCr") or 0.0)
-            rev_cost = float(pdata.get("revisedCostCr") or orig_cost)
-            cum_exp = float(pdata.get("cumulativeExpenditureCr") or 0.0)
+            rev_cost = float(pdata.get("revisedCostCr") if pdata.get("revisedCostCr") is not None else orig_cost)
+            raw_cum_exp = pdata.get("cumulativeExpenditureCr")
+            cum_exp = float(raw_cum_exp) if raw_cum_exp is not None else None
             phys_prog = float(pdata.get("physicalProgressPercent") or 0.0)
-            fin_prog = round((cum_exp / rev_cost * 100.0), 1) if rev_cost > 0 else 0.0
+            fin_prog = calculate_financial_progress(cum_exp, rev_cost, precision=2)
 
             orig_date = pdata.get("originalCompletionDate") or ""
             rev_date = pdata.get("revisedCompletionDate") or orig_date
@@ -686,11 +776,15 @@ class PaimanaRepository:
                 revised_cost_cr=rev_cost,
                 cumulative_expenditure_cr=cum_exp,
                 physical_progress_pct=phys_prog,
+                expenditure_pct_of_revised_cost=fin_prog,
+                expenditure_pct=fin_prog,
+                progress_expenditure_gap=(phys_prog - fin_prog) if fin_prog is not None else 0.0,
                 original_target_completion_mm_yyyy=orig_date,
                 revised_target_completion_mm_yyyy=rev_date,
                 source="PRISM_ADMIN"
             )
             self.project_observations_map[pid] = [obs]
+            exceeds_revised, fin_anomaly = build_financial_anomaly([obs], cum_exp, rev_cost, fin_prog)
 
             proj = Project(
                 id=pid,
@@ -713,9 +807,22 @@ class PaimanaRepository:
                 timeOverrunMonths=time_overrun,
                 physicalProgressPercent=phys_prog,
                 financialProgressPercent=fin_prog,
+                expenditureExceedsRevisedCost=exceeds_revised,
+                financialProgressAnomaly=fin_anomaly,
+                monthlyTrend=[
+                    ProgressHistoryPoint(
+                        month=MONTH_DISPLAY_MAP.get(obs.report_month, obs.report_month),
+                        reportMonth=obs.report_month,
+                        plannedPercent=None,
+                        actualPercent=obs.physical_progress_pct,
+                        financialExpenditureCr=obs.cumulative_expenditure_cr,
+                        expenditurePctOfRevisedCost=obs.expenditure_pct_of_revised_cost
+                    )
+                ],
                 lastUpdated="2026-07",
                 recordType="ADMIN_ADDED",
                 dataSource="PRISM_ADMIN",
+                rawPaimana=obs,
                 updatedBy=pdata.get("createdBy") or "admin",
                 updatedAt=pdata.get("updatedAt")
             )
@@ -776,12 +883,14 @@ class PaimanaRepository:
                 elif field == "revisedCompletionDate" and val:
                     proj.revisedCompletionDate = str(val)
 
-            # Recompute dependent calculations
+            # Recompute dependent calculations authoritatively
             if proj.originalCostCr > 0:
                 proj.costOverrunPercent = round(((proj.revisedCostCr - proj.originalCostCr) / proj.originalCostCr) * 100.0, 1)
-            if proj.revisedCostCr > 0:
-                proj.expenditurePctOfRevisedCost = round((proj.cumulativeExpenditureCr / proj.revisedCostCr) * 100.0, 1)
-                proj.financialProgressPercent = proj.expenditurePctOfRevisedCost
+            else:
+                proj.costOverrunPercent = 0.0
+            fin_prog = calculate_financial_progress(proj.cumulativeExpenditureCr, proj.revisedCostCr, precision=2)
+            proj.expenditurePctOfRevisedCost = fin_prog
+            proj.financialProgressPercent = fin_prog
             proj.timeOverrunMonths = calc_month_difference(proj.originalCompletionDate, proj.revisedCompletionDate)
 
             obs_list = self.project_observations_map.get(pid, [])
@@ -794,9 +903,24 @@ class PaimanaRepository:
                 latest.revised_cost_cr = proj.revisedCostCr
                 latest.cumulative_expenditure_cr = proj.cumulativeExpenditureCr
                 latest.physical_progress_pct = proj.physicalProgressPercent
-                latest.expenditure_pct_of_revised_cost = proj.expenditurePctOfRevisedCost
+                latest.expenditure_pct_of_revised_cost = fin_prog
+                latest.expenditure_pct = fin_prog
+                latest.progress_expenditure_gap = (proj.physicalProgressPercent - fin_prog) if fin_prog is not None else 0.0
                 latest.original_target_completion_mm_yyyy = proj.originalCompletionDate
                 latest.revised_target_completion_mm_yyyy = proj.revisedCompletionDate
+                proj.rawPaimana = latest
+
+            if proj.monthlyTrend:
+                pt = proj.monthlyTrend[-1]
+                pt.actualPercent = proj.physicalProgressPercent
+                pt.financialExpenditureCr = proj.cumulativeExpenditureCr
+                pt.expenditurePctOfRevisedCost = fin_prog
+
+            exceeds_revised, fin_anomaly = build_financial_anomaly(
+                obs_list, proj.cumulativeExpenditureCr, proj.revisedCostCr, fin_prog
+            )
+            proj.expenditureExceedsRevisedCost = exceeds_revised
+            proj.financialProgressAnomaly = fin_anomaly
 
             self.recompute_project_intelligence(pid)
 

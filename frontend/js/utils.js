@@ -20,8 +20,8 @@ export function formatCurrencyCr(val) {
   return `₹${Math.round(val).toLocaleString('en-IN')} Cr`;
 }
 
-export function formatPercent(val, decimals = 1) {
-  if (val == null || isNaN(val)) return '0%';
+export function formatPercent(val, decimals = 1, nullText = 'N/A') {
+  if (val == null || val === '' || isNaN(val) || !isFinite(Number(val))) return nullText;
   return `${Number(val).toFixed(decimals)}%`;
 }
 

@@ -40,7 +40,7 @@ class ProjectCreateRequest(BaseModel):
     originalCompletionDate: Optional[str] = Field("", validation_alias=AliasChoices("originalCompletionDate", "original_date"))
     revisedCompletionDate: Optional[str] = Field("", validation_alias=AliasChoices("revisedCompletionDate", "revised_date"))
     physicalProgressPercent: float = Field(0.0, ge=0.0, le=100.0, validation_alias=AliasChoices("physicalProgressPercent", "physical_progress"))
-    financialProgressPercent: Optional[float] = Field(0.0, ge=0.0, le=100.0, validation_alias=AliasChoices("financialProgressPercent", "financial_progress"))
+    financialProgressPercent: Optional[float] = Field(None, ge=0.0, validation_alias=AliasChoices("financialProgressPercent", "financial_progress"))
     reason: Optional[str] = "Initial registration via Admin Panel"
 
 class ProjectUpdateRequest(BaseModel):
@@ -57,7 +57,7 @@ class ProjectUpdateRequest(BaseModel):
     originalCompletionDate: Optional[str] = Field(None, validation_alias=AliasChoices("originalCompletionDate", "original_date"))
     revisedCompletionDate: Optional[str] = Field(None, validation_alias=AliasChoices("revisedCompletionDate", "revised_date"))
     physicalProgressPercent: Optional[float] = Field(None, ge=0.0, le=100.0, validation_alias=AliasChoices("physicalProgressPercent", "physical_progress"))
-    financialProgressPercent: Optional[float] = Field(None, ge=0.0, le=100.0, validation_alias=AliasChoices("financialProgressPercent", "financial_progress"))
+    financialProgressPercent: Optional[float] = Field(None, ge=0.0, validation_alias=AliasChoices("financialProgressPercent", "financial_progress"))
     reason: Optional[str] = "Administrative record update"
 
 class ArchiveRequest(BaseModel):

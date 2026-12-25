@@ -125,6 +125,28 @@ function renderDossierContent(p, observations) {
     { label: 'Physical-Financial Divergence', normalisedScore: 30, weight: 15, description: 'Expenditure burn rate relative to verified physical completion.' }
   ];
 
+  const finVal = (p.financialProgressPercent !== null && p.financialProgressPercent !== undefined && Number.isFinite(Number(p.financialProgressPercent)))
+    ? Number(p.financialProgressPercent)
+    : null;
+  const finExceedsRevised = Boolean(p.expenditureExceedsRevisedCost || (finVal !== null && finVal > 100));
+  const finBarWidth = finVal !== null ? Math.min(100, Math.max(0, finVal)) : 0;
+  const finBarClass = finVal === null
+    ? 'bg-slate-300'
+    : (finExceedsRevised ? 'bg-red-600' : 'bg-indigo-600');
+  const finValueClass = finVal === null
+    ? 'text-slate-400'
+    : (finExceedsRevised ? 'text-red-700' : 'text-slate-900');
+  const finTooltip = finVal === null
+    ? 'Financial Progress unavailable: cumulative expenditure or revised sanctioned cost is missing or invalid.'
+    : `Cumulative expenditure relative to revised sanctioned cost (${finVal.toFixed(2)}%).`;
+  const finSubtext = finVal === null
+    ? 'Data unavailable'
+    : (finExceedsRevised ? 'Exceeds revised cost' : 'Of revised cost');
+  const finAnomalyText = p.financialProgressAnomaly
+    || (finExceedsRevised && finVal !== null
+      ? `Cumulative expenditure exceeds revised sanctioned cost (${finVal.toFixed(2)}% of revised cost). Official source figures are preserved; verify revised cost sanction or Flash Report entry.`
+      : '');
+
   body.innerHTML = `
     <!-- Mobile Segmented Tabs (Screen 5) -->
     <div class="dossier-segmented-tabs md:hidden">
@@ -155,6 +177,15 @@ function renderDossierContent(p, observations) {
       <!-- Data Trust & Provenance Bar -->
       ${getProvenanceBannerHtml(p)}
 
+      ${finExceedsRevised ? `
+        <div class="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800 flex items-start gap-2" data-testid="financial-anomaly-banner">
+          <i data-lucide="alert-triangle" class="w-4 h-4 text-red-600 shrink-0 mt-0.5"></i>
+          <div>
+            <strong>Financial Progress Anomaly (&gt;100%):</strong> ${escapeHtml(finAnomalyText)}
+          </div>
+        </div>
+      ` : ''}
+
       <!-- Core Metrics Grid -->
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div class="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
@@ -165,12 +196,16 @@ function renderDossierContent(p, observations) {
           </div>
         </div>
 
-        <div class="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
-          <div class="text-xs text-slate-500 font-medium">Financial Progress</div>
-          <div class="text-lg font-bold text-slate-900 mt-1">${formatPercent(p.financialProgressPercent)}</div>
-          <div class="progress-bar-bg mt-2 bg-slate-200">
-            <div class="progress-bar-fill bg-indigo-600" style="width: ${Math.min(100, Math.max(0, p.financialProgressPercent || 0))}%"></div>
+        <div class="p-3.5 rounded-lg bg-slate-50 border ${finExceedsRevised ? 'border-red-300 bg-red-50/40' : 'border-slate-200'}" title="${escapeHtml(finTooltip)}">
+          <div class="flex items-center justify-between gap-1">
+            <div class="text-xs text-slate-500 font-medium">Financial Progress</div>
+            ${finExceedsRevised ? `<span class="badge bg-red-100 text-red-700 border border-red-200 text-[9px] px-1.5 py-0.5">&gt;100%</span>` : ''}
           </div>
+          <div class="text-lg font-bold ${finValueClass} mt-1" data-testid="financial-progress-value">${finVal !== null ? formatPercent(finVal, 1) : 'N/A'}</div>
+          <div class="progress-bar-bg mt-2 bg-slate-200" aria-label="Financial progress bar capped visually at 100%">
+            <div class="progress-bar-fill ${finBarClass}" style="width: ${finBarWidth}%"></div>
+          </div>
+          <div class="text-[11px] ${finExceedsRevised ? 'text-red-600 font-medium' : 'text-slate-500'} mt-1">${escapeHtml(finSubtext)}</div>
         </div>
 
         <div class="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
@@ -432,35 +467,49 @@ function renderLongitudinalChart(observations) {
     longitudinalChartInstance = null;
   }
 
+  const list = Array.isArray(observations) ? observations : [];
+  if (list.length === 0) {
+    const parent = canvas.parentElement;
+    if (parent) {
+      parent.innerHTML = `<div class="h-full flex items-center justify-center text-xs text-slate-400">No longitudinal observation records available for this project.</div>`;
+    }
+    return;
+  }
+
   // Sort observations chronologically
-  const sorted = [...observations].sort((a, b) => (a.report_month || a.month || '').localeCompare(b.report_month || b.month || ''));
+  const sorted = [...list].sort((a, b) => (a.report_month || a.month || '').localeCompare(b.report_month || b.month || ''));
   const labels = sorted.map(o => o.report_month || o.month || 'Cycle');
-  const physicalData = sorted.map(o => o.physical_progress_pct ?? 0);
-  const financialData = sorted.map(o => o.expenditure_pct_of_revised_cost ?? o.financial_progress_pct ?? 0);
+  const physicalData = sorted.map(o => (o.physical_progress_pct != null && Number.isFinite(Number(o.physical_progress_pct))) ? Number(o.physical_progress_pct) : null);
+  const financialData = sorted.map(o => {
+    const raw = o.expenditure_pct_of_revised_cost ?? o.expenditurePctOfRevisedCost ?? o.financial_progress_pct;
+    return (raw != null && Number.isFinite(Number(raw))) ? Number(raw) : null;
+  });
 
   const ctx = canvas.getContext('2d');
   longitudinalChartInstance = new window.Chart(ctx, {
     type: 'line',
     data: {
-      labels: labels.length > 0 ? labels : ['Apr-2026', 'May-2026', 'Jun-2026', 'Jul-2026'],
+      labels,
       datasets: [
         {
           label: 'Physical Progress (%)',
-          data: physicalData.length > 0 ? physicalData : [72, 74, 75, 75.5],
+          data: physicalData,
           borderColor: '#2563eb',
           backgroundColor: 'rgba(37, 99, 235, 0.1)',
           tension: 0.2,
           fill: false,
+          spanGaps: false,
           borderWidth: 2.5,
           pointRadius: 4
         },
         {
-          label: 'Financial Progress (%)',
-          data: financialData.length > 0 ? financialData : [68, 70, 72, 73],
+          label: 'Financial Progress (% of Revised Cost)',
+          data: financialData,
           borderColor: '#4f46e5',
           backgroundColor: 'rgba(79, 70, 229, 0.1)',
           tension: 0.2,
           fill: false,
+          spanGaps: false,
           borderWidth: 2,
           borderDash: [4, 4],
           pointRadius: 4
@@ -477,13 +526,19 @@ function renderLongitudinalChart(observations) {
         },
         tooltip: {
           mode: 'index',
-          intersect: false
+          intersect: false,
+          callbacks: {
+            label: (ctxItem) => {
+              const v = ctxItem.parsed?.y;
+              return v == null ? `${ctxItem.dataset.label}: N/A` : `${ctxItem.dataset.label}: ${Number(v).toFixed(2)}%`;
+            }
+          }
         }
       },
       scales: {
         y: {
           min: 0,
-          max: 100,
+          suggestedMax: 100,
           ticks: {
             callback: (v) => `${v}%`,
             font: { size: 10 }

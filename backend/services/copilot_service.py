@@ -580,7 +580,11 @@ Under public audit standards (CAG/MoSPI), PRISM reports strictly certified publi
             first = obs[0] if obs else None
             latest = obs[-1] if obs else None
             prog_delta = f"{latest.physical_progress_pct - first.physical_progress_pct:.2f}" if (latest and first) else '0'
-            spend_delta = f"{latest.cumulative_expenditure_cr - first.cumulative_expenditure_cr:.2f}" if (latest and first) else '0'
+            spend_delta = (
+                f"{latest.cumulative_expenditure_cr - first.cumulative_expenditure_cr:.2f}"
+                if (latest and first and latest.cumulative_expenditure_cr is not None and first.cumulative_expenditure_cr is not None)
+                else 'N/A'
+            )
             sign = '+' if float(prog_delta) >= 0 else ''
 
             return FactualContext(
@@ -612,7 +616,7 @@ Monthly breakdown:
 - **Evidence Confidence**: {f"{int(round(p.evidenceConfidence * 100))}%" if p.evidenceConfidence else '100%'} ({len(obs)} monthly observations)
 - **Intervention Priority**: **{priority.priorityTier if priority else (p.priorityTier or 'P2')}** (Priority Score: {priority.priorityScore if priority else (p.priorityScore or 'N/A')}, Urgency: {priority.urgency if priority else (p.urgency or 'N/A')}/100)
 - **Schedule Performance**: Revised completion {p.revisedCompletionDate or 'N/A'} (Recorded overrun: **{p.timeOverrunMonths} months**).
-- **Financial Status**: Original budget ₹{p.originalCostCr:,.0f} Cr revised to ₹{p.revisedCostCr:,.0f} Cr (+{p.costOverrunPercent}% cost overrun). Cumulative spend: ₹{p.cumulativeExpenditureCr:,.0f} Cr ({p.expenditurePctOfRevisedCost}% of revised budget).
+- **Financial Status**: Original budget ₹{p.originalCostCr:,.0f} Cr revised to ₹{p.revisedCostCr:,.0f} Cr (+{p.costOverrunPercent}% cost overrun). Cumulative spend: {f'₹{p.cumulativeExpenditureCr:,.0f} Cr' if p.cumulativeExpenditureCr is not None else 'N/A'} ({f'{p.expenditurePctOfRevisedCost}%' if p.expenditurePctOfRevisedCost is not None else 'N/A'} of revised budget).
 - **Physical Progress**: **{p.physicalProgressPercent}%**
 
 **Key Risk Indicators (PRISM Risk Engine Attribution)**:
